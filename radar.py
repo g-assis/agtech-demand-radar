@@ -37,7 +37,7 @@ def date_column_score(key, kind):
  if any(x in k for x in ("nascimento","atualizacao","extracao","vencimento","publicacao","inicio vigencia","fim vigencia")):return 0
  event_words=("contrat","assinatura","aprov","formaliza") if kind!="desembolso" else ("libera","desembol","pagamento")
  if any(x in k for x in event_words):return 4 if any(x in k for x in ("data","dt ","date","ano")) else 2
- if re.search(r"\\b(data|date|dt)\\b",k):return 1
+ if re.search(r"\b(data|date|dt)\b",k):return 1
  return 0
 
 def parse_date(value):
@@ -52,16 +52,31 @@ def parse_date(value):
    if 1990<=d.year<=datetime.now(timezone.utc).year+1:return d.date().isoformat()
   except (ValueError,OverflowError,TypeError):pass
  try:
-  parsed=pd.to_datetime(raw,dayfirst=True,errors="coerce")
+  parsed=pd.to_datetime(raw,dayfirst=not bool(re.match(r"^\d{4}-",raw)),errors="coerce")
   if pd.notna(parsed) and 1990<=parsed.year<=datetime.now(timezone.utc).year+1:return parsed.date().isoformat()
  except (ValueError,OverflowError,TypeError):pass
  return ""
+
+def finep_event_date_column(key, kind):
+ k=norm(key).replace("_"," ").replace("-"," ")
+ if kind=="desembolso":
+  return bool(re.fullmatch(r"data (?:da |de |do )?(?:liberacao|desembolso|pagamento)",k))
+ return bool(re.fullmatch(r"data (?:da |de |do )?(?:contratacao|assinatura|formalizacao)",k))
+
+def read_finep_sheet(workbook,sheet,kind):
+ preview=pd.read_excel(workbook,sheet_name=sheet,header=None,nrows=15)
+ for offset,values in enumerate(preview.itertuples(index=False,name=None)):
+  if sum(pd.notna(v) for v in values)>=3 and any(
+   finep_event_date_column(str(v),kind) for v in values if pd.notna(v)
+  ):
+   return pd.read_excel(workbook,sheet_name=sheet,header=offset,dtype=str)
+ raise ValueError(f"{sheet}: cabeçalho com data do evento não encontrado")
 
 def extract(df,source,url,kind="financiamento"):
  result=[];picked={}
  columns=[str(c) for c in df.columns]
  ranked=sorted(columns,key=lambda c:date_column_score(c,kind),reverse=True)
- eligible=[c for c in ranked if date_column_score(c,kind)>0]
+ eligible=[c for c in ranked if finep_event_date_column(c,kind)] if source=="Finep" else [c for c in ranked if date_column_score(c,kind)>0]
  for col in eligible[:8]:
   series=df[col].dropna().head(80)
   valid=sum(bool(parse_date(v)) for v in series)
@@ -113,8 +128,8 @@ def finep():
    workbook=pd.ExcelFile(io.BytesIO(raw))
    inspected=0;matched=0
    for sheet in workbook.sheet_names:
-    if norm(sheet).startswith(("guia","legenda","crd_-_condicoes")):continue
-    df=pd.read_excel(workbook,sheet_name=sheet,dtype=str)
+    if norm(sheet).replace("_"," ").startswith(("guia","legenda","crd")):continue
+    df=read_finep_sheet(workbook,sheet,kind)
     inspected+=len(df)
     parsed=extract(df,"Finep",url+"#sheet="+sheet,kind=kind)
     for item in parsed:item["tipo_evidencia"]=kind
