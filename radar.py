@@ -46,7 +46,7 @@ def parse_date(value):
  raw=str(value).strip()
  if not raw or raw.lower() in ("nan","nat","none"):return ""
  # ISO, Brazilian date strings, and Excel serial numbers.
- if re.fullmatch(r"\\d{5}(?:\\.0)?",raw):
+ if re.fullmatch(r"\d{5}(?:\.0)?",raw):
   try:
    d=pd.to_datetime(float(raw),unit="D",origin="1899-12-30")
    if 1990<=d.year<=datetime.now(timezone.utc).year+1:return d.date().isoformat()
